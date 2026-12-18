@@ -1,13 +1,15 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 const { Pool } = require('pg');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
 
 app.use(cors());
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 const pool = process.env.DATABASE_URL
   ? new Pool({
@@ -29,24 +31,11 @@ const DEFAULT_TOPICS = [
   { id: 't4', name: 'গুরুতত্ত্ব ও সাধনা', subtitle: 'আধ্যাত্মিক জীবনের দিকনির্দেশনা', theme: 'amber' },
 ];
 
-const DEFAULT_USERS = [
-  {
-    id: 'u1',
-    name: 'অর্জুন দাস',
-    username: 'arjun_das',
-    email: 'arjun@iskcon.org',
-    password: '123',
-    bio: 'শ্রীল প্রভুপাদের গ্রন্থ পাঠ ও জপ অনুশীলন করছি।',
-    avatar: '',
-    blocked: false,
-    customValues: {
-      cpf1: 'অর্জুন কৃষ্ণ দাস',
-      cpf2: 'ঢাকা মন্দির',
-    },
-    folders: [
-      { id: 'f1', name: 'প্রিয় বাণী', postIds: [] },
-    ],
-  },
+const DEFAULT_REG_FIELDS = [
+  { id: 'rf_name', label: 'পূর্ণ নাম', placeholder: 'আপনার নাম লিখুন', required: true },
+  { id: 'rf_username', label: 'ইউজারনেম', placeholder: 'যেমন: krishna_das', required: true },
+  { id: 'rf_email', label: 'ইমেইল', placeholder: 'example@mail.com', required: true },
+  { id: 'rf_password', label: 'পাসওয়ার্ড', placeholder: 'শক্তিশালী পাসওয়ার্ড দিন', required: true },
 ];
 
 const DEFAULT_CONFIG = {
@@ -54,7 +43,7 @@ const DEFAULT_CONFIG = {
   subtitle: 'শ্রীল প্রভুপাদের অমৃতবাণী ও ভক্তিদর্শন',
   logoType: 'svg',
   logoUrl: '',
-  popularTags: ['ভক্তিযোগ', 'কৃষ্ণপ্রেম', 'ভাগবত', 'গীতা', 'জপ', 'গুরুতত্ত্ব'],
+  popularTags: [],
   dynamicMenus: [
     { id: 'dm1', label: 'গীতা পাঠ', targetTopic: 'ভগবদ্গীতা সার' },
   ],
@@ -62,136 +51,37 @@ const DEFAULT_CONFIG = {
     { id: 'cpf1', label: 'দীক্ষা নাম (যদি থাকে)', placeholder: 'যেমন: কৃষ্ণ দাস' },
     { id: 'cpf2', label: 'নিকটস্থ ইসকন মন্দির', placeholder: 'যেমন: স্বামীবাগ আশ্রম, ঢাকা' },
   ],
-  heroSlides: [
-    {
-      id: 's1',
-      title: 'শ্রীল প্রভুপাদের নিত্য অমৃতবাণী',
-      subtitle: 'প্রতিদিন ভগবদ্গীতা ও শ্রীমদ্ভাগবতের চিন্ময় জ্ঞান পাঠ করুন',
-      theme: 'gold',
-      imageUrl: '',
-    },
-    {
-      id: 's2',
-      title: 'হরে কৃষ্ণ মহামন্ত্র সংকীর্তন',
-      subtitle: 'কলিযুগে আত্মশুদ্ধি ও পরম শান্তি লাভের একমাত্র উপায়',
-      theme: 'saffron',
-      imageUrl: '',
-    },
-    {
-      id: 's3',
-      title: 'শুদ্ধ ভক্তিযোগ ও সাধুসঙ্গ',
-      subtitle: 'কৃষ্ণভাবনামৃত অনুশীলনের মাধ্যমে জীবনকে সার্থক করুন',
-      theme: 'vrindavan',
-      imageUrl: '',
-    },
-  ],
+  registrationFields: DEFAULT_REG_FIELDS,
+  heroSlides: [],
   legalPages: {
-    about: {
-      title: 'আমাদের সম্পর্কে',
-      content: '‘প্রভুপাদামৃতসূধা’ হলো শ্রীল প্রভুপাদের অমৃতময় বাণী, প্রবচন ও গ্রন্থসার প্রচারের প্ল্যাটফর্ম।',
-    },
-    contact: {
-      title: 'যোগাযোগ',
-      content: 'ইমেইল: contact.provash@gmail.com',
-    },
-    terms: {
-      title: 'টার্মস অ্যান্ড কন্ডিশন',
-      content: '১. প্রকাশিত উদ্ধৃতি ও প্রবচন BBT গ্রন্থসমূহ থেকে সংগৃহীত।',
-    },
-    privacy: {
-      title: 'গোপনীয় নীতি',
-      content: '১. আমরা শুধুমাত্র অ্যাকাউন্ট ও ফেভারিট সংরক্ষণের জন্য প্রয়োজনীয় তথ্য ব্যবহার করি।',
-    },
-    disclaimer: {
-      title: 'ডিসক্লেইমার',
-      content: 'সব তথ্য শিক্ষামূলক ও ভক্তিমূলক অনুশীলনের জন্য প্রদত্ত।',
-    },
-    support: {
-      title: 'সাপোর্ট',
-      content: 'সহায়তার জন্য ইমেইল করুন: contact.provash@gmail.com',
-    },
+    about: { title: 'আমাদের সম্পর্কে', content: '' },
+    contact: { title: 'যোগাযোগ', content: '' },
+    terms: { title: 'টার্মস অ্যান্ড কন্ডিশন', content: '' },
+    privacy: { title: 'গোপনীয় নীতি', content: '' },
+    disclaimer: { title: 'ডিসক্লেইমার', content: '' },
+    support: { title: 'সাপোর্ট', content: '' },
   },
   developer: {
     name: 'ভক্তিবেদান্ত টেক সেবা টিম',
     role: 'মোবাইল ও ওয়েব অ্যাপ ডেভেলপার',
     avatar: '',
-    bio: 'শ্রীল প্রভুপাদের গ্রন্থ ও অমৃতবাণী আধুনিক প্রযুক্তির মাধ্যমে পৌঁছে দেওয়ার প্রয়াস।',
-    skills: 'Flutter, Node.js, PostgreSQL, UI/UX Design',
-    mission: '“গ্রন্থ বিতরণই আমার প্রাণ।” — শ্রীল প্রভুপাদ',
-    email: 'contact.provash@gmail.com',
-    phone: '+880 1700-000000',
-    website: 'contact.provash@gmail.com',
-    social: 'facebook.com/prabhupadamrita',
+    bio: '',
+    skills: '',
+    mission: '',
+    email: '',
+    phone: '',
+    website: '',
+    social: '',
     version: 'v2.6.0',
   },
 };
 
 const DEFAULT_ADS = {
-  banner: {
-    key: 'banner',
-    name: '১. ব্যানার অ্যাড (Banner Ad)',
-    enabled: true,
-    dailyCap: 25,
-    intervalMin: 1,
-    afterPosts: 2,
-    position: 'bottom',
-    pages: ['home', 'topics', 'search'],
-    title: 'শ্রীমদ্ভগবদ্গীতা যথাযথ — ইসকন বুক স্টোর',
-    cta: 'সংগ্রহ করুন',
-    shownToday: 0,
-  },
-  native: {
-    key: 'native',
-    name: '২. নেটিভ ইন-ফিড অ্যাড (Native Ad)',
-    enabled: true,
-    dailyCap: 20,
-    intervalMin: 0,
-    afterPosts: 2,
-    position: 'feed',
-    pages: ['home'],
-    title: 'শুদ্ধ বৃন্দাবন তুলসী জপমালা ও কাউন্টার',
-    cta: 'বিস্তারিত দেখুন',
-    shownToday: 0,
-  },
-  interstitial: {
-    key: 'interstitial',
-    name: '৩. ইন্টারস্টিশিয়াল অ্যাড (Interstitial)',
-    enabled: false,
-    dailyCap: 5,
-    intervalMin: 5,
-    afterPosts: 2,
-    position: 'transition',
-    pages: ['topics', 'reader'],
-    title: 'ইসকন মায়াপুর চ্যারিটি ও অন্নদান সেবা',
-    cta: 'সেবায় যুক্ত হোন',
-    shownToday: 0,
-  },
-  rewarded: {
-    key: 'rewarded',
-    name: '৪. রিওয়ার্ডেড ভিডিও অ্যাড (Rewarded)',
-    enabled: false,
-    dailyCap: 5,
-    intervalMin: 10,
-    afterPosts: 2,
-    position: 'modal',
-    pages: ['profile'],
-    title: 'বিশেষ কীর্তন অডিও আনলক করুন',
-    cta: 'ভিডিও দেখুন',
-    shownToday: 0,
-  },
-  appOpen: {
-    key: 'appOpen',
-    name: '৫. অ্যাপ ওপেন অ্যাড (App Open Ad)',
-    enabled: false,
-    dailyCap: 4,
-    intervalMin: 15,
-    afterPosts: 2,
-    position: 'startup',
-    pages: ['home'],
-    title: 'প্রভুপাদামৃতসূধা — আধ্যাত্মিক জ্ঞানভাণ্ডার',
-    cta: 'প্রবেশ করুন',
-    shownToday: 0,
-  },
+  banner: { key: 'banner', name: '১. ব্যানার অ্যাড', enabled: true, dailyCap: 25, intervalMin: 1, afterPosts: 2, position: 'bottom', pages: ['home', 'topics', 'search'], title: '', cta: '', shownToday: 0 },
+  native: { key: 'native', name: '২. নেটিভ ইন-ফিড অ্যাড', enabled: true, dailyCap: 20, intervalMin: 0, afterPosts: 2, position: 'feed', pages: ['home'], title: '', cta: '', shownToday: 0 },
+  interstitial: { key: 'interstitial', name: '৩. ইন্টারস্টিশিয়াল অ্যাড', enabled: false, dailyCap: 5, intervalMin: 5, afterPosts: 2, position: 'transition', pages: ['topics', 'reader'], title: '', cta: '', shownToday: 0 },
+  rewarded: { key: 'rewarded', name: '৪. রিওয়ার্ডেড ভিডিও অ্যাড', enabled: false, dailyCap: 5, intervalMin: 10, afterPosts: 2, position: 'modal', pages: ['profile'], title: '', cta: '', shownToday: 0 },
+  appOpen: { key: 'appOpen', name: '৫. অ্যাপ ওপেন অ্যাড', enabled: false, dailyCap: 4, intervalMin: 15, afterPosts: 2, position: 'startup', pages: ['home'], title: '', cta: '', shownToday: 0 },
 };
 
 async function initDb() {
@@ -219,11 +109,53 @@ async function initDb() {
     );
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL DEFAULT '',
+      username TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      password TEXT NOT NULL DEFAULT '',
+      bio TEXT NOT NULL DEFAULT '',
+      avatar TEXT NOT NULL DEFAULT '',
+      blocked BOOLEAN NOT NULL DEFAULT FALSE,
+      custom_values JSONB NOT NULL DEFAULT '{}'::jsonb,
+      folders JSONB NOT NULL DEFAULT '[]'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS analytics_events (
+      event_type TEXT NOT NULL,
+      event_key TEXT NOT NULL,
+      clicks BIGINT NOT NULL DEFAULT 0,
+      PRIMARY KEY (event_type, event_key)
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'notice',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS password_otps (
+      email TEXT PRIMARY KEY,
+      otp_code TEXT NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL
+    );
+  `);
+
   for (const [key, val] of [
     ['config', DEFAULT_CONFIG],
     ['ads', DEFAULT_ADS],
     ['topics', DEFAULT_TOPICS],
-    ['users', DEFAULT_USERS],
   ]) {
     await pool.query(
       `INSERT INTO app_state (state_key, state_value)
@@ -232,8 +164,21 @@ async function initDb() {
       [key, JSON.stringify(val)]
     );
   }
+}
 
-  console.log('PostgreSQL tables ready');
+function mapRowToUser(r) {
+  return {
+    id: r.id,
+    name: r.name,
+    username: r.username,
+    email: r.email,
+    password: r.password,
+    bio: r.bio,
+    avatar: r.avatar,
+    blocked: r.blocked,
+    customValues: r.custom_values || {},
+    folders: Array.isArray(r.folders) ? r.folders : [],
+  };
 }
 
 function mapRowToPost(row) {
@@ -266,25 +211,30 @@ async function setState(key, value) {
   );
 }
 
-app.get('/', (req, res) => {
-  res.json({ ok: true, service: 'Prabhupadamrita API' });
-});
+app.get('/', (req, res) => res.json({ ok: true, service: 'Prabhupadamrita API' }));
 
 app.get('/api/bootstrap', async (req, res) => {
   try {
-    const postsRes = await pool.query('SELECT * FROM posts ORDER BY created_at DESC');
-    const [config, ads, topics, users] = await Promise.all([
+    const [postsRes, usersRes, topTagsRes, topTopicsRes, notifRes, config, ads, topics] = await Promise.all([
+      pool.query('SELECT * FROM posts ORDER BY created_at DESC'),
+      pool.query('SELECT * FROM users ORDER BY updated_at DESC'),
+      pool.query(`SELECT event_key, clicks FROM analytics_events WHERE event_type = 'tag' ORDER BY clicks DESC LIMIT 5`),
+      pool.query(`SELECT event_key, clicks FROM analytics_events WHERE event_type = 'topic' ORDER BY clicks DESC LIMIT 5`),
+      pool.query('SELECT * FROM notifications ORDER BY created_at DESC LIMIT 50'),
       getState('config', DEFAULT_CONFIG),
       getState('ads', DEFAULT_ADS),
       getState('topics', DEFAULT_TOPICS),
-      getState('users', DEFAULT_USERS),
     ]);
+
     res.json({
       posts: postsRes.rows.map(mapRowToPost),
-      config,
+      users: usersRes.rows.map(mapRowToUser),
+      topTags: topTagsRes.rows.map((r) => ({ tag: r.event_key, clicks: Number(r.clicks) })),
+      topTopics: topTopicsRes.rows.map((r) => ({ topicId: r.event_key, clicks: Number(r.clicks) })),
+      notifications: notifRes.rows,
+      config: { ...DEFAULT_CONFIG, ...config },
       ads,
       topics,
-      users,
     });
   } catch (err) {
     console.error(err);
@@ -292,47 +242,176 @@ app.get('/api/bootstrap', async (req, res) => {
   }
 });
 
-app.get('/api/posts', async (req, res) => {
+// ইউজার রেজিস্ট্রেশন বা একক ইউজার আপডেট (অ্যাডমিন ও ইউজার উভয়ের জন্য নিরাপদ)
+app.put('/api/users/:id', async (req, res) => {
   try {
-    const postsRes = await pool.query('SELECT * FROM posts ORDER BY created_at DESC');
-    res.json(postsRes.rows.map(mapRowToPost));
+    const id = req.params.id;
+    const u = req.body || {};
+    const existing = await pool.query('SELECT * FROM users WHERE id = $1', [id]);
+    const prev = existing.rows[0] ? mapRowToUser(existing.rows[0]) : null;
+
+    const merged = {
+      id,
+      name: u.name ?? prev?.name ?? '',
+      username: u.username ?? prev?.username ?? '',
+      email: u.email ?? prev?.email ?? '',
+      password: u.password && String(u.password).length ? u.password : (prev?.password ?? ''),
+      bio: u.bio ?? prev?.bio ?? '',
+      avatar: u.avatar ?? prev?.avatar ?? '',
+      blocked: typeof u.blocked === 'boolean' ? u.blocked : (prev?.blocked ?? false),
+      customValues: u.customValues ?? prev?.customValues ?? {},
+      folders: u.folders ?? prev?.folders ?? [],
+    };
+
+    await pool.query(
+      `INSERT INTO users (id, name, username, email, password, bio, avatar, blocked, custom_values, folders, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         name = EXCLUDED.name,
+         username = EXCLUDED.username,
+         email = EXCLUDED.email,
+         password = EXCLUDED.password,
+         bio = EXCLUDED.bio,
+         avatar = EXCLUDED.avatar,
+         blocked = EXCLUDED.blocked,
+         custom_values = EXCLUDED.custom_values,
+         folders = EXCLUDED.folders,
+         updated_at = NOW()`,
+      [
+        merged.id, merged.name, merged.username, merged.email, merged.password,
+        merged.bio, merged.avatar, merged.blocked,
+        JSON.stringify(merged.customValues), JSON.stringify(merged.folders),
+      ]
+    );
+    res.json({ ok: true, user: merged });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: 'Posts fetch error' });
+    res.status(500).json({ error: 'User update error' });
   }
 });
 
+// ক্লিক অ্যানালিটিক্স (ট্যাগ ও ক্যাটাগরি — টপ ৫)
+app.post('/api/analytics/click', async (req, res) => {
+  try {
+    const { type, key } = req.body || {};
+    if (!['tag', 'topic'].includes(type) || !key) {
+      return res.status(400).json({ error: 'Invalid analytics payload' });
+    }
+    await pool.query(
+      `INSERT INTO analytics_events (event_type, event_key, clicks)
+       VALUES ($1, $2, 1)
+       ON CONFLICT (event_type, event_key) DO UPDATE
+       SET clicks = analytics_events.clicks + 1`,
+      [type, String(key).trim()]
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Analytics error' });
+  }
+});
+
+// নোটিফিকেশন পাঠানো ও তালিকা
+app.get('/api/notifications', async (req, res) => {
+  const r = await pool.query('SELECT * FROM notifications ORDER BY created_at DESC LIMIT 50');
+  res.json(r.rows);
+});
+
+app.post('/api/notifications', async (req, res) => {
+  try {
+    const { title, body, type } = req.body || {};
+    const id = `n_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+    await pool.query(
+      'INSERT INTO notifications (id, title, body, type) VALUES ($1,$2,$3,$4)',
+      [id, title || 'নতুন বার্তা', body || '', type || 'notice']
+    );
+    res.status(201).json({ ok: true, id });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Notification error' });
+  }
+});
+
+// ফরগেট পাসওয়ার্ড: OTP পাঠানো (SMTP কনফিগ থাকলে আসল ইমেইলে যাবে)
+app.post('/api/auth/request-otp', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const userRes = await pool.query('SELECT id FROM users WHERE LOWER(email) = $1', [email]);
+    if (!userRes.rows.length) return res.status(404).json({ error: 'এই ইমেইলে কোনো অ্যাকাউন্ট নেই' });
+
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    await pool.query(
+      `INSERT INTO password_otps (email, otp_code, expires_at)
+       VALUES ($1,$2,$3)
+       ON CONFLICT (email) DO UPDATE SET otp_code = EXCLUDED.otp_code, expires_at = EXCLUDED.expires_at`,
+      [email, otp, expiresAt]
+    );
+
+    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+      const transporter = nodemailer.createTransport({
+        service: 'gmail',
+        auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+      });
+      await transporter.sendMail({
+        from: process.env.SMTP_USER,
+        to: email,
+        subject: 'প্রভুপাদামৃত — পাসওয়ার্ড রিসেট OTP',
+        text: `আপনার OTP কোড: ${otp} (১০ মিনিট পর্যন্ত বৈধ)।`,
+      });
+    }
+    res.json({ ok: true, message: 'OTP পাঠানো হয়েছে' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'OTP পাঠাতে সমস্যা হয়েছে' });
+  }
+});
+
+app.post('/api/auth/reset-password', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const otp = String(req.body?.otp || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+
+    const row = await pool.query('SELECT * FROM password_otps WHERE email = $1', [email]);
+    if (!row.rows.length || row.rows[0].otp_code !== otp || new Date(row.rows[0].expires_at) < new Date()) {
+      return res.status(400).json({ error: 'OTP সঠিক নয় বা মেয়াদ শেষ' });
+    }
+
+    await pool.query('UPDATE users SET password = $1, updated_at = NOW() WHERE LOWER(email) = $2', [newPassword, email]);
+    await pool.query('DELETE FROM password_otps WHERE email = $1', [email]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'পাসওয়ার্ড পরিবর্তন হয়নি' });
+  }
+});
+
+// পোস্ট ও কনফিগ রাউট
 app.post('/api/posts', async (req, res) => {
   try {
     const p = req.body;
     const id = p.id || `p_${Date.now()}`;
     const result = await pool.query(
-      `INSERT INTO posts (
-        id, title, content, topic_id, reference, author, tags, theme, thumbnail_url, post_date
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
-      ON CONFLICT (id) DO UPDATE SET
-        title = EXCLUDED.title,
-        content = EXCLUDED.content,
-        topic_id = EXCLUDED.topic_id,
-        reference = EXCLUDED.reference,
-        author = EXCLUDED.author,
-        tags = EXCLUDED.tags,
-        theme = EXCLUDED.theme,
-        thumbnail_url = EXCLUDED.thumbnail_url,
-        post_date = EXCLUDED.post_date
-      RETURNING *`,
+      `INSERT INTO posts (id, title, content, topic_id, reference, author, tags, theme, thumbnail_url, post_date)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)
+       ON CONFLICT (id) DO UPDATE SET
+         title = EXCLUDED.title, content = EXCLUDED.content, topic_id = EXCLUDED.topic_id,
+         reference = EXCLUDED.reference, author = EXCLUDED.author, tags = EXCLUDED.tags,
+         theme = EXCLUDED.theme, thumbnail_url = EXCLUDED.thumbnail_url, post_date = EXCLUDED.post_date
+       RETURNING *`,
       [
-        id,
-        p.title || 'অমৃতবাণী',
-        p.content || '',
-        p.topicId || 't1',
-        p.reference || 'শ্রীল প্রভুপাদ',
-        p.author || 'শ্রীল প্রভুপাদ',
+        id, p.title || 'অমৃতবাণী', p.content || '', p.topicId || 't1',
+        p.reference || 'শ্রীল প্রভুপাদ', p.author || 'শ্রীল প্রভুপাদ',
         JSON.stringify(Array.isArray(p.tags) ? p.tags : ['ভক্তিযোগ']),
-        p.theme || 'gold',
-        p.thumbnailUrl || '',
-        p.date || '১৪ ডিসেম্বর, ২০২৬',
+        p.theme || 'gold', p.thumbnailUrl || '', p.date || '',
       ]
+    );
+    const notifId = `n_post_${id}`;
+    await pool.query(
+      `INSERT INTO notifications (id, title, body, type) VALUES ($1,$2,$3,'post') ON CONFLICT (id) DO NOTHING`,
+      [notifId, 'নতুন অমৃতবাণী প্রকাশিত', p.title || 'নতুন পোস্ট যুক্ত হয়েছে']
     );
     res.status(201).json(mapRowToPost(result.rows[0]));
   } catch (err) {
@@ -342,57 +421,22 @@ app.post('/api/posts', async (req, res) => {
 });
 
 app.delete('/api/posts/:id', async (req, res) => {
-  try {
-    await pool.query('DELETE FROM posts WHERE id = $1', [req.params.id]);
-    res.json({ deleted: true, id: req.params.id });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Post delete error' });
-  }
+  await pool.query('DELETE FROM posts WHERE id = $1', [req.params.id]);
+  res.json({ deleted: true, id: req.params.id });
 });
 
-app.put('/api/config', async (req, res) => {
-  try {
-    await setState('config', req.body);
-    res.json({ ok: true });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Config save error' });
-  }
-});
-
-app.put('/api/ads', async (req, res) => {
-  try {
-    await setState('ads', req.body);
-    res.json({ ok: true });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Ads save error' });
-  }
-});
-
-app.put('/api/topics', async (req, res) => {
-  try {
-    await setState('topics', req.body);
-    res.json({ ok: true });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Topics save error' });
-  }
-});
-
-app.put('/api/users', async (req, res) => {
-  try {
-    await setState('users', req.body);
-    res.json({ ok: true });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Users save error' });
-  }
-});
+for (const key of ['config', 'ads', 'topics']) {
+  app.put(`/api/${key}`, async (req, res) => {
+    try {
+      await setState(key, req.body);
+      res.json({ ok: true });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: `${key} save error` });
+    }
+  });
+}
 
 initDb().then(() => {
-  app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
-  });
+  app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 });

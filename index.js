@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
+const admin = require('firebase-admin');
 const { Pool } = require('pg');
 
 const app = express();
@@ -152,6 +153,15 @@ async function initDb() {
     );
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS device_tokens (
+      token TEXT PRIMARY KEY,
+      user_id TEXT,
+      platform TEXT NOT NULL DEFAULT 'android',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
   for (const [key, val] of [
     ['config', DEFAULT_CONFIG],
     ['ads', DEFAULT_ADS],
@@ -209,6 +219,54 @@ async function setState(key, value) {
      SET state_value = EXCLUDED.state_value, updated_at = NOW()`,
     [key, JSON.stringify(value)]
   );
+}
+
+let fcmReady = false;
+function initFcm() {
+  if (fcmReady || !process.env.FIREBASE_SERVICE_ACCOUNT_JSON) return;
+  try {
+    const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON.trim();
+    const serviceAccount = raw.startsWith('{')
+      ? JSON.parse(raw)
+      : JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+    if (serviceAccount.private_key) {
+      serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, '\n');
+    }
+    if (!admin.apps.length) {
+      admin.initializeApp({
+        credential: admin.credential.cert(serviceAccount),
+      });
+    }
+    fcmReady = true;
+  } catch (err) {
+    console.error('FCM init error:', err.message);
+  }
+}
+
+async function sendFcmNotice({ title, body, type = 'notice', postId = '' }) {
+  initFcm();
+  if (!fcmReady) return;
+  try {
+    await admin.messaging().send({
+      topic: 'all_users',
+      notification: { title, body },
+      data: {
+        title: String(title || ''),
+        body: String(body || ''),
+        type: String(type || 'notice'),
+        postId: String(postId || ''),
+      },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: 'prabhupadamrita_notices',
+          sound: 'default',
+        },
+      },
+    });
+  } catch (err) {
+    console.error('FCM send error:', err.message);
+  }
 }
 
 app.get('/', (req, res) => res.json({ ok: true, service: 'Prabhupadamrita API' }));
@@ -311,6 +369,29 @@ app.post('/api/analytics/click', async (req, res) => {
   }
 });
 
+// ডিভাইস FCM টোকেন রেজিস্টার
+app.post('/api/devices/register', async (req, res) => {
+  try {
+    const { token, userId, platform } = req.body || {};
+    if (!token || !String(token).trim()) {
+      return res.status(400).json({ error: 'Device token is required' });
+    }
+    await pool.query(
+      `INSERT INTO device_tokens (token, user_id, platform, updated_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (token) DO UPDATE
+       SET user_id = COALESCE(EXCLUDED.user_id, device_tokens.user_id),
+           platform = EXCLUDED.platform,
+           updated_at = NOW()`,
+      [String(token).trim(), userId || null, platform || 'android']
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Device token register error' });
+  }
+});
+
 // নোটিফিকেশন পাঠানো ও তালিকা
 app.get('/api/notifications', async (req, res) => {
   const r = await pool.query('SELECT * FROM notifications ORDER BY created_at DESC LIMIT 50');
@@ -321,10 +402,15 @@ app.post('/api/notifications', async (req, res) => {
   try {
     const { title, body, type } = req.body || {};
     const id = `n_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+    const finalTitle = title || 'নতুন বার্তা';
+    const finalBody = body || '';
+    const finalType = type || 'notice';
+
     await pool.query(
       'INSERT INTO notifications (id, title, body, type) VALUES ($1,$2,$3,$4)',
-      [id, title || 'নতুন বার্তা', body || '', type || 'notice']
+      [id, finalTitle, finalBody, finalType]
     );
+    await sendFcmNotice({ title: finalTitle, body: finalBody, type: finalType });
     res.status(201).json({ ok: true, id });
   } catch (err) {
     console.error(err);
@@ -392,7 +478,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
 app.post('/api/posts', async (req, res) => {
   try {
     const p = req.body;
-    const id = p.id || `p_${Date.now()}`;
+    const id = p.id || `p_${DateTime.now ? Date.now() : Date.now()}`;
     const result = await pool.query(
       `INSERT INTO posts (id, title, content, topic_id, reference, author, tags, theme, thumbnail_url, post_date)
        VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)
@@ -409,10 +495,13 @@ app.post('/api/posts', async (req, res) => {
       ]
     );
     const notifId = `n_post_${id}`;
+    const notifTitle = 'নতুন অমৃতবাণী প্রকাশিত';
+    const notifBody = p.title || 'নতুন পোস্ট যুক্ত হয়েছে';
     await pool.query(
       `INSERT INTO notifications (id, title, body, type) VALUES ($1,$2,$3,'post') ON CONFLICT (id) DO NOTHING`,
-      [notifId, 'নতুন অমৃতবাণী প্রকাশিত', p.title || 'নতুন পোস্ট যুক্ত হয়েছে']
+      [notifId, notifTitle, notifBody]
     );
+    await sendFcmNotice({ title: notifTitle, body: notifBody, type: 'post', postId: id });
     res.status(201).json(mapRowToPost(result.rows[0]));
   } catch (err) {
     console.error(err);
@@ -438,5 +527,6 @@ for (const key of ['config', 'ads', 'topics']) {
 }
 
 initDb().then(() => {
+  initFcm();
   app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 });
